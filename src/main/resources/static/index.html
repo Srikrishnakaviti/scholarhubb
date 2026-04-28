@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Real-time Auth Demo</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f6fb; margin: 0; padding: 0; }
+    .container { max-width: 900px; margin: 40px auto; padding: 20px; background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+    h1 { margin-top: 0; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .card { padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; margin-bottom: 6px; font-weight: 600; }
+    .field input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; }
+    button { padding: 10px 18px; border: none; border-radius: 8px; background: #2563eb; color: white; cursor: pointer; font-weight: 700; }
+    button:disabled { opacity: 0.65; cursor: default; }
+    .log { max-height: 320px; overflow-y: auto; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; background: #f8fbff; font-family: monospace; white-space: pre-wrap; }
+    .message { margin: 0 0 12px; font-size: 0.95rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Real-time Auth Website</h1>
+    <p class="message" id="status">The backend is serving this page and will push auth events in real time.</p>
+    <div class="grid">
+      <div class="card">
+        <h2>Register</h2>
+        <div class="field"><label for="registerEmail">Email</label><input id="registerEmail" type="email" placeholder="user@example.com"></div>
+        <div class="field"><label for="registerPassword">Password</label><input id="registerPassword" type="password" placeholder="••••••••"></div>
+        <button id="registerButton">Register</button>
+      </div>
+      <div class="card">
+        <h2>Login</h2>
+        <div class="field"><label for="loginEmail">Email</label><input id="loginEmail" type="email" placeholder="user@example.com"></div>
+        <div class="field"><label for="loginPassword">Password</label><input id="loginPassword" type="password" placeholder="••••••••"></div>
+        <button id="loginButton">Login</button>
+        <div style="margin-top: 14px; padding-top: 14px; border-top: 1px solid #cbd5e1;">
+          <p style="margin: 0 0 8px; font-size: 0.9rem; font-weight: 600;">Demo Accounts:</p>
+          <button id="demoAdmin" style="width: 100%; margin-bottom: 6px; background: #059669;">Admin: admin@scholarhub.com</button>
+          <button id="demoStudent" style="width: 100%; background: #2563eb;">Student: student@edu.com</button>
+        </div>
+      </div>
+    </div>
+    <div class="card" style="margin-top: 20px;">
+      <h2>Registered Users</h2>
+      <button id="refreshUsers" style="margin-bottom: 12px;">Refresh User List</button>
+      <div class="log" id="userList" style="white-space: normal;">Loading users...</div>
+    </div>
+    <div class="card" style="margin-top: 20px;">
+      <h2>Live Event Log</h2>
+      <div class="log" id="eventLog">Connecting to backend events...</div>
+    </div>
+  </div>
+  <script>
+    const status = document.getElementById('status');
+    const eventLog = document.getElementById('eventLog');
+    const registerButton = document.getElementById('registerButton');
+    const loginButton = document.getElementById('loginButton');
+
+    function appendLog(text) {
+      eventLog.textContent += '\n' + new Date().toLocaleTimeString() + ' – ' + text;
+      eventLog.scrollTop = eventLog.scrollHeight;
+    }
+
+    const events = new EventSource('/api/auth/events');
+    events.onopen = () => {
+      status.textContent = 'Connected to backend real-time events.';
+      appendLog('Connected to realtime event stream.');
+    };
+    events.onerror = () => {
+      status.textContent = 'Unable to connect to event stream. Reload the page to retry.';
+      appendLog('Event stream connection error.');
+      events.close();
+    };
+    events.onmessage = (event) => {
+      appendLog(event.data);
+    };
+
+    async function refreshUsers() {
+      const response = await fetch('/api/auth/users');
+      const users = await response.json();
+      const userList = document.getElementById('userList');
+      if (Array.isArray(users) && users.length > 0) {
+        userList.textContent = users.map(u => `${u.id}: ${u.email}`).join('\n');
+      } else {
+        userList.textContent = 'No registered users found.';
+      }
+    }
+
+    async function submit(path, email, password) {
+      const response = await fetch('/api/' + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+
+      let message = '';
+      const contentType = response.headers.get('Content-Type') || '';
+      if (contentType.includes('application/json')) {
+        const payload = await response.json();
+        if (payload.message) {
+          message = payload.message;
+        } else if (payload.user) {
+          message = 'Login successful: ' + payload.user.email + ' (' + payload.user.role + ')';
+        } else {
+          message = JSON.stringify(payload);
+        }
+      } else {
+        message = await response.text();
+      }
+
+      appendLog(path.toUpperCase() + ' response: ' + message);
+      if (path === 'register' && response.ok) {
+        await refreshUsers();
+      }
+    }
+
+    registerButton.addEventListener('click', () => {
+      submit('register', document.getElementById('registerEmail').value, document.getElementById('registerPassword').value);
+    });
+
+    loginButton.addEventListener('click', () => {
+      submit('login', document.getElementById('loginEmail').value, document.getElementById('loginPassword').value);
+    });
+
+    // Demo account auto-login buttons
+    document.getElementById('demoAdmin').addEventListener('click', () => {
+      const email = 'admin@scholarhub.com';
+      const password = 'admin123';
+      document.getElementById('loginEmail').value = email;
+      document.getElementById('loginPassword').value = password;
+      submit('login', email, password);
+    });
+
+    document.getElementById('demoStudent').addEventListener('click', () => {
+      const email = 'student@edu.com';
+      const password = 'student123';
+      document.getElementById('loginEmail').value = email;
+      document.getElementById('loginPassword').value = password;
+      submit('login', email, password);
+    });
+
+    document.getElementById('refreshUsers').addEventListener('click', refreshUsers);
+    refreshUsers();
+  </script>
+</body>
+</html>
